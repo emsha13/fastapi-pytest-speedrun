@@ -9,7 +9,8 @@ A harness is `slow` or `fast` followed by single changes; `tests/harness/__init_
 
     --rounds N    run the harnesses N times over, in turns
     --json FILE   append one line per run
-    --matrix      print the pairs of harnesses the three series compare, as JSON, and run nothing
+    --matrix      print the pairs of harnesses the three series compare, as JSON, and run nothing;
+                  harnesses after it keep only the rows with those harnesses
 
 Two harnesses are only ever compared on one machine, run in turns: the same harness on two
 machines differs by more than most of the changes here are worth.
@@ -84,11 +85,14 @@ def pairs_of(series: str) -> list[tuple[str, str]]:
     return [(harnesses[0], harness) for harness in harnesses[1:]]
 
 
-def matrix() -> list[dict]:
-    """Every pair once, whichever series ask for it and in whichever order."""
+def matrix(rows: list[str]) -> list[dict]:
+    """Every pair once, whichever series ask for it and in whichever order; with `rows`, only the
+    pairs whose row is one of them."""
     seen, jobs = set(), []
     for series in SERIES:
         for pair in pairs_of(series):
+            if rows and pair[1] not in rows:
+                continue
             if frozenset(pair) in seen:
                 continue
             seen.add(frozenset(pair))
@@ -118,7 +122,7 @@ def taken(argv: list[str], flag: str) -> str | None:
 def main(argv: list[str]) -> int:
     argv, extra = (argv[:argv.index('--')], argv[argv.index('--') + 1:]) if '--' in argv else (argv, [])
     if '--matrix' in argv:
-        print(json.dumps(matrix()))
+        print(json.dumps(matrix([harness for harness in argv if harness != '--matrix'])))
         return 0
     log, rounds = taken(argv, '--json'), int(taken(argv, '--rounds') or 1)
     harnesses = argv or ['fast']

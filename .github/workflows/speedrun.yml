@@ -6,6 +6,10 @@ name: speedrun
 
 on:
   workflow_dispatch:
+    inputs:
+      rows:
+        description: The rows to run, by their harnesses separated by spaces; empty runs every row
+        default: ''
 
 permissions:
   contents: read
@@ -21,7 +25,7 @@ jobs:
         with:
           python-version: '3.14'
       - id: list
-        run: echo "list=$(python speedrun.py --matrix)" >> "$GITHUB_OUTPUT"
+        run: echo "list=$(python speedrun.py --matrix ${{ inputs.rows }})" >> "$GITHUB_OUTPUT"
 
   measure:
     needs: comparisons
