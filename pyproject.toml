@@ -1,0 +1,45 @@
+[project]
+name = "fastapi-pytest-speedrun"
+version = "0.1.0"
+description = "One FastAPI service, one test suite, and a test harness of independent choices: how a slow pytest run gets fast, step by step."
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi",
+    "uvicorn",
+    "sqlalchemy[asyncio]",
+    "asyncpg",
+    "pydantic[email]",
+    "pydantic-settings",
+    "pyjwt",
+    "bcrypt",
+    "redis",
+    # The services outside the workspace calls: imported only where they are called.
+    "anthropic",
+    "boto3",
+    "stripe",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+    "pytest-mock",
+    "pytest-xdist",
+    "httpx",
+    "asgi-lifespan",
+    "fakeredis",
+    "freezegun",
+    "time-machine",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+# The fast harness runs every test on one event loop. `speedrun.py` overrides both for the
+# harnesses that give each test a loop of its own.
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["tests"]
