@@ -37,6 +37,50 @@ what that section does.
 
 Each module holds both ways side by side, with the reason in a comment.
 
+## The numbers
+
+<!-- numbers -->
+Measured by the [speedrun workflow](.github/workflows/speedrun.yml) on GitHub's standard runners,
+3,206 tests, wall time of the whole `pytest` process. Every row is two harnesses run in turns on
+one machine — the medians of each there and their ratio. Seconds from two different rows come
+from two different machines and are not to be compared: the same harness on two machines differs
+by more than most of these changes are worth. The ratios are what to read.
+
+### One change after another
+
+| Change | Before, s | After, s | Runs of each | This change | All so far |
+|---|---:|---:|---:|---:|---:|
+| + bcrypt at its lowest cost<br>`slow,hash=cheap` | 4157.6 | 1122.4 | 2 | ×3.70 | ×3.7 |
+
+### The slow harness with one brake taken off
+
+| Change | the slow harness, s | With the change, s | Runs of each | Faster by |
+|---|---:|---:|---:|---:|
+| bcrypt at its lowest cost<br>`slow,hash=cheap` | 4157.6 | 1122.4 | 2 | ×3.70 |
+| the fixtures' hash computed once<br>`slow,hash=cached` | 3942.0 | 1180.1 | 2 | ×3.34 |
+
+### The fast harness with one brake put back
+
+| Change | the fast harness, s | With the change, s | Runs of each | Slower by |
+|---|---:|---:|---:|---:|
+| bcrypt as in production<br>`fast,hash=prod` | 82.7 | 3036.6 | 2 | ×36.71 |
+| bcrypt as in production, the fixtures' hash computed once<br>`fast,hash=cached` | 70.6 | 248.9 | 2 | ×3.53 |
+<!-- /numbers -->
+
+Runs: [48608383061](https://github.com/emsha13/fastapi-pytest-speedrun/actions/runs/48608383061).
+
+Three series, because the changes do not add up. Each brake hides the others: with all of them
+on, taking one off gives little, and with all of them off, putting one back costs a lot. bcrypt at
+production cost is worth ×3.7 in the slow harness and ×37 in the fast one. So there is the usual
+walk — one change after another — and two more: the slow harness with one brake taken off, and the
+fast harness with one brake put back.
+
+The biggest brake is bcrypt. It is paid per user made and per sign-in, and a test of the
+workspace makes the six people of an organisation, each with a hash of their own, as such
+fixtures usually do. Taken off the slow harness it makes it ×3.7 faster; put back into the fast
+one, ×37 slower. Computing the fixtures' hash once takes most of it away, and what is left is the
+sign-ins.
+
 ## Run it
 
 Postgres on `localhost` with user and password `postgres` (or your own in `.env`, see
@@ -61,3 +105,13 @@ The suite creates the database `speedrun_test` at the start and drops it at the 
     tests/harness/        the choices
     tests/conftest.py     puts a harness together by the HARNESS environment variable
     speedrun.py           runs a harness and times it; holds the three series
+
+## What each choice is
+
+**`hash`.** A password hash is slow on purpose: a quarter of a second at the default cost. A test
+of accounts creates a user or two and signs in; a test of the workspace creates six people, each
+with a hash of their own. Inside the suite
+`bcrypt.gensalt` defaults to four rounds. The hashes are as real — salted, and checked by the same
+`checkpw`, which reads the cost out of the hash — and the application's code is not touched.
+`cached` is the half-measure for those who would rather not touch the cost: the hash the fixtures
+store is computed once a process, and every sign-in still pays in full.
