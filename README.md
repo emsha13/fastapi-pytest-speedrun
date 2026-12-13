@@ -55,6 +55,9 @@ by more than most of these changes are worth. The ratios are what to read.
 | + the database emptied in one round trip<br>`slow,hash=cheap,app=shared,clean=one_string` | 515.8 | 250.6 | 5 | ×2.06 | ×13.7 |
 | + commits that do not wait for the disk<br>`slow,hash=cheap,app=shared,clean=one_string,commit=async` | 397.5 | 393.9 | 5 | ×1.01 | ×13.8 |
 | + only the tables with a row emptied<br>`slow,hash=cheap,app=shared,clean=exists,commit=async` | 289.6 | 294.0 | 5 | ×0.99 | ×13.6 |
+| + time-machine instead of freezegun<br>`fast,freeze=all,loop=function,imports=eager` | 327.5 | 245.9 | 5 | ×1.33 | ×18.2 |
+| + the SDKs loaded only where they are called<br>`fast,freeze=all,loop=function` | 228.9 | 219.7 | 5 | ×1.04 | ×18.9 |
+| + the clock stopped only where a test reads it<br>`fast,loop=function` | 203.7 | 204.4 | 5 | ×1.00 | ×18.9 |
 | + one event loop, one connection pool<br>`fast` | 212.2 | 84.8 | 5 | ×2.50 | ×47.2 |
 
 ### The slow harness with one brake taken off
@@ -68,7 +71,10 @@ by more than most of these changes are worth. The ratios are what to read.
 | the database emptied by TRUNCATE<br>`slow,clean=truncate` | 4228.6 | 4410.5 | 2 | ×0.96 |
 | only the tables with a row emptied<br>`slow,clean=exists` | 3943.6 | 3681.2 | 2 | ×1.07 |
 | commits that do not wait for the disk<br>`slow,commit=async` | 3882.4 | 3866.4 | 2 | ×1.00 |
+| time-machine instead of freezegun<br>`slow,clock=time_machine` | 3948.6 | 3850.5 | 2 | ×1.03 |
+| the clock stopped only where a test reads it<br>`slow,freeze=marked` | 3958.6 | 3842.7 | 2 | ×1.03 |
 | time-machine and one event loop<br>`slow,clock=time_machine,loop=session` | 4596.0 | 4321.1 | 2 | ×1.06 |
+| the SDKs loaded only where they are called<br>`slow,imports=lazy` | 3943.3 | 3873.2 | 2 | ×1.02 |
 
 ### The fast harness with one brake put back
 
@@ -81,6 +87,9 @@ by more than most of these changes are worth. The ratios are what to read.
 | every table emptied, in one round trip<br>`fast,clean=one_string` | 84.4 | 86.7 | 5 | ×1.03 |
 | the database emptied by TRUNCATE<br>`fast,clean=truncate` | 72.2 | 730.2 | 5 | ×10.12 |
 | commits that wait for the disk<br>`fast,commit=sync` | 85.7 | 85.1 | 5 | ×0.99 |
+| freezegun<br>`fast,clock=freezegun` | 85.7 | 87.4 | 5 | ×1.02 |
+| the clock stopped for every test<br>`fast,freeze=all` | 86.7 | 87.6 | 5 | ×1.01 |
+| the SDKs loaded with the application<br>`fast,imports=eager` | 87.1 | 90.5 | 5 | ×1.04 |
 | an event loop per test<br>`fast,loop=function` | 84.8 | 212.2 | 5 | ×2.50 |
 <!-- /numbers -->
 
@@ -131,6 +140,11 @@ and the numbers say why:
 - **Only the tables with a row emptied**, ×0.99–1.07. A `DELETE` over an empty table is already
   cheap once all of them go in one round trip; asking which tables have a row costs nearly what
   it saves.
+- **time-machine, the clock stopped only where it is read, the SDKs loaded only where they are
+  called** — each ×1.00–1.04 by itself. freezegun's cost is the number of modules loaded times
+  the number of times the clock is stopped and let go, so it takes all three to make it big: with
+  the SDKs loaded (4,430 modules against 963) and the clock stopped for every test, going over to
+  time-machine is ×1.3. Take away any one of the three and the other two are cheap.
 
 ## Run it
 
@@ -178,6 +192,23 @@ round trip per table; asyncpg takes one string of all the statements and runs it
 grows with the number of tables. A test writes to a handful of the tables, so the fast way first
 asks, in one query, which tables have a row, and empties only those; `one_string` empties every
 table. `TRUNCATE` is there because it is the first thing everybody suggests.
+
+**`clock`.** freezegun stops the clock by finding every loaded module that holds `datetime`, `date`
+or `time` and swapping the reference, at every start and every stop; the more is imported, the
+longer it takes. time-machine patches the C functions once. The tests are the same under both: the
+fixture gives them `freezer.tick()` and `freezer.move_to()`. There is a second difference:
+freezegun also stops `time.monotonic`, the event loop's own clock, so under it a timeout never
+fires and a test that should fail hangs instead.
+
+**`freeze`.** A suite ends up with the clock stopped for every test when the mark is put on whole
+modules to be safe. Under `marked` only the tests that read the clock have it stopped.
+
+**`imports`.** The application imports the SDKs of the services outside — anthropic, boto3,
+stripe — inside the functions that call them (`app/workspace/outside.py`), and the tests call none
+of them. The usual way is to import them at the top of the module, and then every test process
+loads some 3,500 modules more, and freezegun goes through every one of them each time it stops the
+clock or lets it go. Under `eager` the harness loads them before the first test, as such an
+application would.
 
 **`loop`.** pytest-asyncio gives every test a new event loop by default, and an asyncpg connection
 belongs to the loop that opened it — so the pool is thrown away after every test and each test
