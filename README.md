@@ -55,6 +55,7 @@ by more than most of these changes are worth. The ratios are what to read.
 | + the database emptied in one round trip<br>`slow,hash=cheap,app=shared,clean=one_string` | 515.8 | 250.6 | 5 | ×2.06 | ×13.7 |
 | + commits that do not wait for the disk<br>`slow,hash=cheap,app=shared,clean=one_string,commit=async` | 397.5 | 393.9 | 5 | ×1.01 | ×13.8 |
 | + only the tables with a row emptied<br>`slow,hash=cheap,app=shared,clean=exists,commit=async` | 289.6 | 294.0 | 5 | ×0.99 | ×13.6 |
+| + one event loop, one connection pool<br>`fast` | 212.2 | 84.8 | 5 | ×2.50 | ×47.2 |
 
 ### The slow harness with one brake taken off
 
@@ -67,6 +68,7 @@ by more than most of these changes are worth. The ratios are what to read.
 | the database emptied by TRUNCATE<br>`slow,clean=truncate` | 4228.6 | 4410.5 | 2 | ×0.96 |
 | only the tables with a row emptied<br>`slow,clean=exists` | 3943.6 | 3681.2 | 2 | ×1.07 |
 | commits that do not wait for the disk<br>`slow,commit=async` | 3882.4 | 3866.4 | 2 | ×1.00 |
+| time-machine and one event loop<br>`slow,clock=time_machine,loop=session` | 4596.0 | 4321.1 | 2 | ×1.06 |
 
 ### The fast harness with one brake put back
 
@@ -79,6 +81,7 @@ by more than most of these changes are worth. The ratios are what to read.
 | every table emptied, in one round trip<br>`fast,clean=one_string` | 84.4 | 86.7 | 5 | ×1.03 |
 | the database emptied by TRUNCATE<br>`fast,clean=truncate` | 72.2 | 730.2 | 5 | ×10.12 |
 | commits that wait for the disk<br>`fast,commit=sync` | 85.7 | 85.1 | 5 | ×0.99 |
+| an event loop per test<br>`fast,loop=function` | 84.8 | 212.2 | 5 | ×2.50 |
 <!-- /numbers -->
 
 Runs: [48608383061](https://github.com/emsha13/fastapi-pytest-speedrun/actions/runs/48608383061),
@@ -175,3 +178,9 @@ round trip per table; asyncpg takes one string of all the statements and runs it
 grows with the number of tables. A test writes to a handful of the tables, so the fast way first
 asks, in one query, which tables have a row, and empties only those; `one_string` empties every
 table. `TRUNCATE` is there because it is the first thing everybody suggests.
+
+**`loop`.** pytest-asyncio gives every test a new event loop by default, and an asyncpg connection
+belongs to the loop that opened it — so the pool is thrown away after every test and each test
+opens its own connections. With one loop for the session the pool lives as long as the run. Two
+things come with it: the application's shutdown must not dispose of the engine, and a task a test
+forgot must be cancelled before the next test.
