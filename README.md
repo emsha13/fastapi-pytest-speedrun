@@ -59,6 +59,8 @@ by more than most of these changes are worth. The ratios are what to read.
 | + the SDKs loaded only where they are called<br>`fast,freeze=all,loop=function` | 228.9 | 219.7 | 5 | ×1.04 | ×18.9 |
 | + the clock stopped only where a test reads it<br>`fast,loop=function` | 203.7 | 204.4 | 5 | ×1.00 | ×18.9 |
 | + one event loop, one connection pool<br>`fast` | 212.2 | 84.8 | 5 | ×2.50 | ×47.2 |
+| + a process per core<br>`fast,workers=auto` | 110.3 | 59.7 | 5 | ×1.85 | ×87.2 |
+| + the schema copied from a template<br>`fast,workers=auto,schema=template` | 50.1 | 49.2 | 5 | ×1.02 | ×88.8 |
 
 ### The slow harness with one brake taken off
 
@@ -75,6 +77,7 @@ by more than most of these changes are worth. The ratios are what to read.
 | the clock stopped only where a test reads it<br>`slow,freeze=marked` | 3958.6 | 3842.7 | 2 | ×1.03 |
 | time-machine and one event loop<br>`slow,clock=time_machine,loop=session` | 4596.0 | 4321.1 | 2 | ×1.06 |
 | the SDKs loaded only where they are called<br>`slow,imports=lazy` | 3943.3 | 3873.2 | 2 | ×1.02 |
+| a process per core<br>`slow,workers=auto` | 4984.9 | 1508.5 | 2 | ×3.30 |
 
 ### The fast harness with one brake put back
 
@@ -145,6 +148,46 @@ and the numbers say why:
   the number of times the clock is stopped and let go, so it takes all three to make it big: with
   the SDKs loaded (4,430 modules against 963) and the clock stopped for every test, going over to
   time-machine is ×1.3. Take away any one of the three and the other two are cheap.
+- **The schema copied from a template**, ×1.02. A process builds its schema once, in a few
+  seconds; there is little to save until the schema has many migrations. That is with four
+  processes, as many as the runner has cores. With more, the template is what keeps the run from
+  failing at the start — see the next section.
+
+## More processes than the lock table has room for
+
+A table made in a transaction stays locked until the transaction ends, and so do its indexes,
+sequences and types. `create_all` builds the whole schema in one transaction, so at its end it
+holds a lock on every object of the schema: one build of this one holds **3,369 locks** at the
+peak (`scripts/locks.py`). Postgres keeps the locks of every connection in one table in shared
+memory, sized when the server starts: `max_locks_per_transaction` for each connection the server
+can have, not for each transaction. As it comes, that is 64 × some 136 — room for about 8,700.
+One transaction may take far more than 64 while the others leave room, so a single build passes,
+and two at their peak together do; three do not fit.
+
+Under pytest-xdist every process builds its schema at the start, all of them at about the same
+time; a build holds all its locks only at its end, so the run fails when enough of the builds end
+together. Measured by the [locks workflow](.github/workflows/locks.yml), run
+[48799567587](https://github.com/emsha13/fastapi-pytest-speedrun/actions/runs/48799567587):
+Postgres as it comes, only `tests/units` — whatever fails, fails before the first test — five runs
+of each harness, in turns. The runner has four cores, so the processes here are more than it has;
+the lock table is the server's, whatever the cores.
+
+| Processes | Each builds its schema<br>`fast,workers=N` | Each copies a template<br>`fast,workers=N,schema=template` |
+|---:|---|---|
+| 4 | 5 passed of 5 | 5 passed of 5 |
+| 8 | 3 passed of 5 | 5 passed of 5 |
+| 16 | 0 passed of 5 | 5 passed of 5 |
+| 24 | 0 passed of 5 | 5 passed of 5 |
+
+A process that fails says it in Postgres's words — `out of shared memory`, `You might need to
+increase "max_locks_per_transaction"` — though no memory has run out. At eight processes it fails
+only when enough of the builds meet, which makes it look like chance. The template is built once,
+by the process that starts the run, before any worker; `CREATE DATABASE … TEMPLATE` copies it a
+table at a time and never holds a lock on all of them at once. The other ways out are to raise
+`max_locks_per_transaction`, which needs a restart of the server, or to run fewer processes.
+
+The limit is not the cores but the server the processes share: a machine with sixteen cores and
+`-n auto` meets it with no change to the tests.
 
 ## Run it
 
@@ -215,3 +258,13 @@ belongs to the loop that opened it — so the pool is thrown away after every te
 opens its own connections. With one loop for the session the pool lives as long as the run. Two
 things come with it: the application's shutdown must not dispose of the engine, and a task a test
 forgot must be cancelled before the next test.
+
+**`workers`.** pytest-xdist, with a database per worker: the worker's id goes on the end of the
+database's name before the engine is built. It multiplies whatever the other choices left, and it
+is the one choice that costs memory. Besides `1` and `auto` it takes a number, `workers=16`.
+
+**`schema`.** With a process per core every worker builds the schema for itself. A template
+database is built once, and `CREATE DATABASE … TEMPLATE` copies it. This grows with the size of
+the schema and the number of migrations — and decides whether more than a few processes start at
+all (see above). Postgres will not copy a template somebody is connected to: a database browser
+left open on it breaks the copy.
