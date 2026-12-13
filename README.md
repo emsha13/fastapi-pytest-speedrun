@@ -52,6 +52,9 @@ by more than most of these changes are worth. The ratios are what to read.
 |---|---:|---:|---:|---:|---:|
 | + bcrypt at its lowest cost<br>`slow,hash=cheap` | 4157.6 | 1122.4 | 2 | ×3.70 | ×3.7 |
 | + one application for the run<br>`slow,hash=cheap,app=shared` | 967.7 | 537.6 | 5 | ×1.80 | ×6.7 |
+| + the database emptied in one round trip<br>`slow,hash=cheap,app=shared,clean=one_string` | 515.8 | 250.6 | 5 | ×2.06 | ×13.7 |
+| + commits that do not wait for the disk<br>`slow,hash=cheap,app=shared,clean=one_string,commit=async` | 397.5 | 393.9 | 5 | ×1.01 | ×13.8 |
+| + only the tables with a row emptied<br>`slow,hash=cheap,app=shared,clean=exists,commit=async` | 289.6 | 294.0 | 5 | ×0.99 | ×13.6 |
 
 ### The slow harness with one brake taken off
 
@@ -60,6 +63,10 @@ by more than most of these changes are worth. The ratios are what to read.
 | bcrypt at its lowest cost<br>`slow,hash=cheap` | 4157.6 | 1122.4 | 2 | ×3.70 |
 | the fixtures' hash computed once<br>`slow,hash=cached` | 3942.0 | 1180.1 | 2 | ×3.34 |
 | one application for the run<br>`slow,app=shared` | 4917.4 | 4295.0 | 2 | ×1.14 |
+| the database emptied in one round trip<br>`slow,clean=one_string` | 4186.0 | 3841.4 | 2 | ×1.09 |
+| the database emptied by TRUNCATE<br>`slow,clean=truncate` | 4228.6 | 4410.5 | 2 | ×0.96 |
+| only the tables with a row emptied<br>`slow,clean=exists` | 3943.6 | 3681.2 | 2 | ×1.07 |
+| commits that do not wait for the disk<br>`slow,commit=async` | 3882.4 | 3866.4 | 2 | ×1.00 |
 
 ### The fast harness with one brake put back
 
@@ -68,16 +75,23 @@ by more than most of these changes are worth. The ratios are what to read.
 | bcrypt as in production<br>`fast,hash=prod` | 82.7 | 3036.6 | 2 | ×36.71 |
 | bcrypt as in production, the fixtures' hash computed once<br>`fast,hash=cached` | 70.6 | 248.9 | 2 | ×3.53 |
 | an application per test<br>`fast,app=per_test` | 80.7 | 477.6 | 5 | ×5.92 |
+| the database emptied table by table<br>`fast,clean=per_table` | 104.9 | 527.3 | 5 | ×5.03 |
+| every table emptied, in one round trip<br>`fast,clean=one_string` | 84.4 | 86.7 | 5 | ×1.03 |
+| the database emptied by TRUNCATE<br>`fast,clean=truncate` | 72.2 | 730.2 | 5 | ×10.12 |
+| commits that wait for the disk<br>`fast,commit=sync` | 85.7 | 85.1 | 5 | ×0.99 |
 <!-- /numbers -->
 
 Runs: [48608383061](https://github.com/emsha13/fastapi-pytest-speedrun/actions/runs/48608383061),
-[48610952130](https://github.com/emsha13/fastapi-pytest-speedrun/actions/runs/48610952130).
+[48610952130](https://github.com/emsha13/fastapi-pytest-speedrun/actions/runs/48610952130),
+[48767087605](https://github.com/emsha13/fastapi-pytest-speedrun/actions/runs/48767087605) (four of
+the pairs run again).
 
 Three series, because the changes do not add up. Each brake hides the others: with all of them on,
 taking one off gives little, and with all of them off, putting one back costs a lot. bcrypt at
 production cost is worth ×3.7 in the slow harness and ×37 in the fast one; an application per test,
-×1.1 and ×6. So there is the usual walk — one change after another — and two more: the slow harness
-with one brake taken off, and the fast harness with one brake put back.
+×1.1 and ×6; emptying the database table by table, ×1.1 and ×3.6–5. So there is the usual walk —
+one change after another — and two more: the slow harness with one brake taken off, and the fast
+harness with one brake put back.
 
 The biggest brake is bcrypt. It is paid per user made and per sign-in, and a test of the
 workspace makes the six people of an organisation, each with a hash of their own, as such
@@ -95,6 +109,25 @@ slower on the small application and ×1.66 on the large one (runs
 [48799555115](https://github.com/emsha13/fastapi-pytest-speedrun/actions/runs/48799555115), five
 rounds each); on the whole suite it is some 0.12 s a test, nearly all of it in the tests of the
 workspace.
+
+Emptying the database grows with the application. At 201 tables, the database emptied in one round
+trip is among the biggest of the changes: emptied table by table, the fast harness is ×3.6 to ×5
+slower, by the run. On the same 1,325 tests of accounts, emptied table by table is ×1.08 slower on
+the small application, with six tables, and ×5.4 on the large one (runs
+[48799547939](https://github.com/emsha13/fastapi-pytest-speedrun/actions/runs/48799547939) and
+[48799561359](https://github.com/emsha13/fastapi-pytest-speedrun/actions/runs/48799561359), five
+rounds each). `TRUNCATE` gets worse with every table: it is the slowest way to empty two hundred
+tables of three rows each, ×6 to ×10 slower than the fast way.
+
+Some choices are here although they give next to nothing, because they are what gets suggested,
+and the numbers say why:
+
+- **Commits that do not wait for the disk**, ×0.99–1.01 either way. A test commits a few times,
+  and on the runners a wait for the disk is short; it adds up to less than one runner differs from
+  another.
+- **Only the tables with a row emptied**, ×0.99–1.07. A `DELETE` over an empty table is already
+  cheap once all of them go in one round trip; asking which tables have a row costs nearly what
+  it saves.
 
 ## Run it
 
@@ -136,3 +169,9 @@ it needs to validate them. The harness builds the application once; the lifespan
 around every test. What a fresh application costs a test grows with how far down the list of
 routers its requests go: FastAPI 0.165 builds a router's routes on the first request that passes
 through it, and a request passes through every router mounted before the one that answers it.
+
+**`clean`.** Before each test every table is emptied. Through SQLAlchemy that is a statement and a
+round trip per table; asyncpg takes one string of all the statements and runs it in one. This
+grows with the number of tables. A test writes to a handful of the tables, so the fast way first
+asks, in one query, which tables have a row, and empties only those; `one_string` empties every
+table. `TRUNCATE` is there because it is the first thing everybody suggests.
