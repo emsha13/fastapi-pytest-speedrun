@@ -268,3 +268,11 @@ database is built once, and `CREATE DATABASE … TEMPLATE` copies it. This grows
 the schema and the number of migrations — and decides whether more than a few processes start at
 all (see above). Postgres will not copy a template somebody is connected to: a database browser
 left open on it breaks the copy.
+
+## How to find where the time goes
+
+What worked: timing every fixture's setup with a `pytest_fixture_setup` hook wrapper, and
+comparing the first request to a fresh application with the second. What did not: `--durations`
+and the cumulative times of coroutines out of cProfile. One trap: under freezegun
+`time.perf_counter` is stopped too, so a fixture timed with it takes no time at all — measure
+with `time.clock_gettime(time.CLOCK_MONOTONIC)`.
